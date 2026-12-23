@@ -13,6 +13,7 @@ gate. Those are omitted here. The point of this snippet is the structure of
 the state transition, not a drop-in utility.
 """
 
+import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +56,7 @@ class TaskState:
     slug: str
     section: str
     outputs_dir: Path
+    thesis_approved: bool = False
 
 
 def tick(
@@ -68,8 +70,8 @@ def tick(
     state = asana_client.read_project_state()
 
     # Find the first task whose current section has an outbound transition
-    # and whose preconditions are met (the human has approved the thesis for
-    # inventory items waiting on the first gate, etc.).
+    # and whose preconditions are met (the human has approved the thesis
+    # before the writer starts, etc.).
     for task in state.tasks:
         section_key = _section_key(task.section)
         if section_key not in TRANSITIONS:
@@ -106,25 +108,23 @@ def _section_key(section_name: str) -> str:
 
 def _preconditions_met(task: TaskState, section_key: str) -> bool:
     """
-    Section-specific gating. For inventory items the thesis must be approved
-    (a custom field or a label on the Asana task). For other sections the
-    presence of the previous stage's output file is the gate.
+    Section-specific gating. An inventory item has no gate, because the
+    explorer is the agent that proposes its thesis. The human approves the
+    thesis and moves the task from "theses_proposed" to "writing", so the
+    writer checks that approval. The titler waits for the critics' verdict.
     """
     if section_key == "inventory":
-        return _thesis_approved_in_asana(task)
+        return True
     if section_key == "writing":
-        return (task.outputs_dir / "drafts" / task.slug / "v1.md").exists()
+        return task.thesis_approved
     if section_key == "reviewing":
         return _critics_passed(task)
     return False
 
 
-def _thesis_approved_in_asana(task: TaskState) -> bool:
-    # Placeholder. Production reads a custom field from the task.
-    return False
-
-
 def _critics_passed(task: TaskState) -> bool:
-    # Placeholder. Production reads the critic report files written by the
-    # agents and checks the final verdict.
-    return False
+    """Read the verdict file the critics write next to the draft."""
+    verdict = task.outputs_dir / "drafts" / task.slug / "critics.json"
+    if not verdict.exists():
+        return False
+    return json.loads(verdict.read_text(encoding="utf-8")).get("verdict") == "pass"
